@@ -56,6 +56,8 @@ dialog::backdrop{background:#000a}
 <div id="photo" hidden>وقت عکس مقایسه‌ای ماهانه است. با همان نور و زاویه‌ی قبلی عکس بگیرید.
   <button id="photoDone">عکس گرفتم</button></div>
 
+<div id="setup"></div>
+
 <div class="dial">
   <svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="88" stroke="#211d40"/><circle id="arc" cx="100" cy="100" r="88" stroke="var(--day)" stroke-dasharray="552.9"/></svg>
   <div class="center"><small id="label"></small><div id="count">--:--:--</div><small id="next"></small></div>
@@ -88,13 +90,16 @@ dialog::backdrop{background:#000a}
   <label>تاریخ شروع مصرف (میلادی) <input type="date" id="start"></label>
   <button id="fillBtn">پر کردن روزهای قبل از اولین ثبت</button>
 
-  <h2 style="margin-top:18px">همگام‌سازی گیت‌هاب</h2>
+  <p id="linked" class="mute" hidden><span id="linkedText"></span><button id="editCfg">تغییر اتصال</button></p>
+  <div id="ghHome"><div id="gh">
+  <h2 style="margin-top:18px">اتصال به گیت‌هاب</h2>
   <p class="mute">برای داده‌ها یک ریپازیتوری <b>خصوصی</b> جدا بسازید. توکن فقط در همین مرورگر می‌ماند و باید فقط به همان ریپو دسترسی Contents (خواندن و نوشتن) داشته باشد.</p>
-  <label>نام کاربری <input id="owner" class="ltr" autocomplete="off"></label>
-  <label>نام ریپازیتوری داده <input id="repo" class="ltr" autocomplete="off"></label>
+  <label>نام کاربری گیت‌هاب <input id="owner" class="ltr" autocomplete="off" autocapitalize="none"></label>
+  <label>نام ریپازیتوری داده <input id="repo" class="ltr" autocomplete="off" autocapitalize="none" placeholder="follipulse-data"></label>
   <label>توکن Fine-grained <input id="token" type="password" class="ltr" autocomplete="off"></label>
-  <div class="row"><button id="saveCfg">ذخیره تنظیمات</button><button id="syncBtn">همگام‌سازی</button></div>
-  <p class="mute" id="syncState"></p>
+  <div class="row"><button id="saveCfg">اتصال</button></div>
+  <p class="mute" id="syncState" aria-live="polite"></p>
+  </div></div>
 
   <h2>اعلان و صدا</h2>
   <button id="testBtn">تست اعلان و صدا</button>
@@ -180,7 +185,16 @@ function remove(e){e.del=true;e.u=Date.now();changed()}
 
 function byDay(){const m={};live('dose').forEach(e=>{const d=dayNo(e.t);m[d]=(m[d]||0)+1});return m}
 
+function placeGh(){
+  const on=!!S.connected;
+  const home=on?$('ghHome'):$('setup');
+  if($('gh').parentNode!==home)home.append($('gh'));
+  $('ghHome').hidden=on&&!editing;
+  $('linked').hidden=!on;
+  $('linkedText').textContent=on?`همگام‌سازی خودکار فعال است (${S.cfg.owner}/${S.cfg.repo}) `:'';
+}
 function render(){
+  placeGh();
   const doses=live('dose'), m=byDay(), now=Date.now(), today=dayNo(now), first=dayNo(startDate());
   $('today').textContent=fmt(now,{weekday:'long',day:'numeric',month:'long'});
   $('since').textContent=fmt(startDate(),{day:'numeric',month:'long',year:'numeric'});
@@ -256,7 +270,7 @@ async function alertUser(body){
 }
 
 /* GitHub sync */
-let timer,busy=false,again=false;
+let timer,busy=false,again=false,editing=false;
 function queueSync(){if(S.cfg.token){clearTimeout(timer);timer=setTimeout(sync,4000)}}
 function merge(remote){
   const m=new Map(S.entries.map(e=>[e.id,e]));
@@ -269,7 +283,7 @@ const b64=s=>{let r='';new TextEncoder().encode(s).forEach(b=>r+=String.fromChar
 const unb64=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g,'')),c=>c.charCodeAt(0)));
 async function sync(){
   const{owner,repo,token}=S.cfg;
-  if(!owner||!repo||!token){$('syncState').textContent='ابتدا تنظیمات را کامل کنید.';return}
+  if(!owner||!repo||!token){$('syncState').textContent='هر سه فیلد را پر کنید.';return}
   if(busy){again=true;return}
   busy=true;$('syncState').textContent='در حال همگام‌سازی…';
   const url=`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/data/logs.json`;
@@ -285,8 +299,10 @@ async function sync(){
       if(p.ok)break;
       if((p.status!==409&&p.status!==422)||n===2)throw p.status;
     }
-    $('syncState').textContent='همگام شد: '+full(Date.now());render();
+    S.connected=true;editing=false;save();
+    $('syncState').textContent='آخرین همگام‌سازی: '+full(Date.now());render();
   }catch(e){
+    if(e===401||e===403||e===404){S.connected=false;save();placeGh()}
     $('syncState').textContent=e===401?'توکن نامعتبر یا منقضی است.':e===403?'دسترسی توکن کافی نیست.':e===404?'ریپازیتوری پیدا نشد. نام و دسترسی توکن را بررسی کنید.':'همگام‌سازی انجام نشد. داده‌ها روی دستگاه محفوظ‌اند.';
   }finally{busy=false;if(again){again=false;queueSync()}}
 }
@@ -309,8 +325,8 @@ $('fillBtn').onclick=async()=>{
   }
   changed()};
 ['owner','repo','token'].forEach(k=>$(k).value=S.cfg[k]||'');
-$('saveCfg').onclick=()=>{S.cfg=Object.fromEntries(['owner','repo','token'].map(k=>[k,$(k).value.trim()]));save();sync()};
-$('syncBtn').onclick=sync;
+$('saveCfg').onclick=()=>{S.cfg=Object.fromEntries(['owner','repo','token'].map(k=>[k,$(k).value.trim()]));S.connected=false;save();render();sync()};
+$('editCfg').onclick=()=>{editing=!editing;placeGh()};
 $('testBtn').onclick=async()=>{chime();if('Notification'in window){await Notification.requestPermission();alertUser('اعلان آزمایشی')}};
 $('exportBtn').onclick=()=>{
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([payload()],{type:'application/json'}));
